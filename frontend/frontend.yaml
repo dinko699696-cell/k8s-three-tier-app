@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: project1
+data:
+  index.html: |
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>Project1 - Customer App</title>
+      <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 20px; background: #f5f5f5; }
+        h1 { color: #333; }
+        .card { background: white; padding: 15px; margin: 10px 0; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        input { padding: 8px; margin: 5px; border: 1px solid #ddd; border-radius: 4px; width: 200px; }
+        button { padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #45a049; }
+        #status { color: green; font-weight: bold; }
+      </style>
+    </head>
+    <body>
+      <h1>Customer Manager</h1>
+      <p id="status">Connecting to backend...</p>
+      <div class="card">
+        <h3>Add Customer</h3>
+        <input id="name" placeholder="Name" />
+        <input id="email" placeholder="Email" />
+        <button onclick="addCustomer()">Add</button>
+      </div>
+      <div class="card">
+        <h3>Customers</h3>
+        <div id="customers">Loading...</div>
+      </div>
+      <script>
+        const API = '/api';
+        async function loadCustomers() {
+          try {
+            const res = await fetch(API + '/customers');
+            const data = await res.json();
+            document.getElementById('status').innerText = 'Connected to backend';
+            document.getElementById('customers').innerHTML = data.length === 0
+              ? '<p>No customers yet</p>'
+              : data.map(c => '<div class="card"><b>' + c.name + '</b> - ' + c.email + '</div>').join('');
+          } catch(e) {
+            document.getElementById('status').innerText = 'Backend connection failed';
+          }
+        }
+        async function addCustomer() {
+          const name = document.getElementById('name').value;
+          const email = document.getElementById('email').value;
+          await fetch(API + '/customers', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({name, email})
+          });
+          loadCustomers();
+        }
+        loadCustomers();
+        setInterval(loadCustomers, 5000);
+      </script>
+    </body>
+    </html>
+  nginx.conf: |
+    server {
+      listen 80;
+      location / {
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+      location /api/ {
+        proxy_pass http://10.152.183.96:3000/;
+        proxy_set_header Host $host;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: project1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+      - name: frontend
+        image: nginx:alpine
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: html
+          mountPath: /usr/share/nginx/html
+        - name: config
+          mountPath: /etc/nginx/conf.d
+      volumes:
+      - name: html
+        configMap:
+          name: frontend-config
+          items:
+          - key: index.html
+            path: index.html
+      - name: config
+        configMap:
+          name: frontend-config
+          items:
+          - key: nginx.conf
+            path: default.conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: project1
+spec:
+  type: NodePort
+  selector:
+    app: frontend
+  ports:
+  - port: 80
+    targetPort: 80
+    nodePort: 30080
